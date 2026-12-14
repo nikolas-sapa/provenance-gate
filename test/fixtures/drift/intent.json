@@ -1,0 +1,8 @@
+{
+  "change": "add rate limiting to the api",
+  "scope": { "files": ["src/api/**", "test/api/**"], "maxFiles": 4 },
+  "behaviors": [
+    { "claim": "requests over 100 per minute are rejected with 429", "evidence": ["test/api/**"] }
+  ],
+  "testsRequired": ["test/api/ratelimit.test.js"]
+}

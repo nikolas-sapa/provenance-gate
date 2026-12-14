@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+'use strict';
+
+// provenance check — the release gate for agent-written code.
+// Usage:
+//   provenance check --intent intent.json --diff change.diff [--files-dir DIR] [--json]
+//   provenance check --git            (reads intent from .provenance/intent.json,
+//                                      diff from `git diff` of the working tree or CI base)
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { execSync } = require('node:child_process');
+const { evaluate, parseDiffFiles } = require('../src/engine');
+
+const C = {
+  red: (s) => `\x1b[31m${s}\x1b[0m`,
+  green: (s) => `\x1b[32m${s}\x1b[0m`,
+  amber: (s) => `\x1b[33m${s}\x1b[0m`,
+  bold: (s) => `\x1b[1m${s}\x1b[0m`,
+  dim: (s) => `\x1b[2m${s}\x1b[0m`,
+};
+
+function argValue(args, flag) {
+  const i = args.indexOf(flag);
+  return i >= 0 ? args[i + 1] : null;
+}
+
+function extractFileContents(diffText, filesDir) {
+  // Build a content model per changed file: prefer reading the actual file from
+  // disk (filesDir); fall back to added-lines-only extraction from the diff.
+  const fileContents = {};
+  const files = parseDiffFiles(diffText);
+  for (const f of files) {
+    const diskPath = filesDir ? path.join(filesDir, f.newPath) : null;
+    if (diskPath && fs.existsSync(diskPath)) {
+      try {
+        fileContents[f.newPath] = fs.readFileSync(diskPath, 'utf8');
+        continue;
+      } catch {}
+    }
+    fileContents[f.newPath] = '';
+  }
+  if (!filesDir) {
+    let current = null;
+    for (const line of diffText.split('\n')) {
+      const m = line.match(/^diff --git a\/(.+) b\/(.+)$/);
+      if (m) {
+        current = m[2];
+        continue;
+      }
+      if (current && line.startsWith('+') && !line.startsWith('+++')) {
+        fileContents[current] = (fileContents[current] || '') + line.slice(1) + '\n';
+      }
+    }
+  }
+  return fileContents;
+}
+
+function renderVerdict(v) {
+  const stamp =
+    v.overall === 'CONFIRMED' ? C.green('CONFIRMED') : v.overall === 'DRIFTED' ? C.red('DRIFTED') : C.amber('UNVERIFIED');
+  const lines = [];
+  lines.push('');
+  lines.push(C.bold('  PROVENANCE VERDICT: ') + stamp);
+  lines.push('');
+  lines.push(`  scope     ${v.scope.verdict}  — ${v.scope.filesChanged} file(s) changed, ${v.scope.outOfScope.length} outside declared scope`);
+  for (const f of v.scope.findings) lines.push(C.red(`    ✗ ${f.evidence}`));
+  lines.push(`  tests     ${v.tests.verdict}`);
+  for (const f of v.tests.findings) lines.push(C.red(`    ✗ ${f.evidence}`));
+  lines.push(`  behaviors ${v.behaviors.verdict}`);
+  for (const b of v.behaviors.results) {
+    const mark = b.verdict === 'CONFIRMED' ? C.green('✓') : C.amber('?');
+    lines.push(`    ${mark} "${b.claim}" — ${b.verdict}`);
+    if (b.verdict === 'CONFIRMED') {
+      for (const e of b.evidenceLines.slice(0, 3)) lines.push(C.dim(`      ${e.file}:${e.line}  ${e.text}`));
+    } else {
+      for (const mis of b.missing) lines.push(C.amber(`      ${mis}`));
+    }
+  }
+  lines.push('');
+  if (v.overall === 'DRIFTED') lines.push(C.red('  MERGE BLOCKED — the change drifted from its declared intent.'));
+  else if (v.overall === 'UNVERIFIED') lines.push(C.amber('  MERGE HELD — declared behavior lacks evidence. Add the missing tests or narrow the intent.'));
+  else lines.push(C.green('  GATE PASSED — change matches declared intent.'));
+  lines.push('');
+  return lines.join('\n');
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const cmd = args[0];
+  if (cmd !== 'check') {
+    console.error('usage: provenance check --intent intent.json --diff change.diff [--files-dir DIR] [--json]');
+    console.error('       provenance check --git [--json]');
+    process.exit(2);
+  }
+
+  let intentPath, diffText, filesDir;
+  if (args.includes('--git')) {
+    intentPath = '.provenance/intent.json';
+    if (!fs.existsSync(intentPath)) {
+      console.error('no .provenance/intent.json in this repo — the agent must declare intent first');
+      process.exit(2);
+    }
+    try {
+      diffText = execSync('git diff HEAD', { encoding: 'utf8' });
+    } catch {
+      diffText = execSync('git diff', { encoding: 'utf8' });
+    }
+    filesDir = process.cwd();
+  } else {
+    intentPath = argValue(args, '--intent');
+    const diffPath = argValue(args, '--diff');
+    filesDir = argValue(args, '--files-dir');
+    if (!intentPath || !diffPath) {
+      console.error('missing --intent or --diff');
+      process.exit(2);
+    }
+    diffText = fs.readFileSync(diffPath, 'utf8');
+  }
+
+  const intent = JSON.parse(fs.readFileSync(intentPath, 'utf8'));
+  const change = { diffText, fileContents: extractFileContents(diffText, filesDir) };
+  const verdict = evaluate(intent, change);
+
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(verdict, null, 2));
+  } else {
+    console.log(renderVerdict(verdict));
+  }
+  process.exit(verdict.overall === 'CONFIRMED' ? 0 : 1);
+}
+
+main();

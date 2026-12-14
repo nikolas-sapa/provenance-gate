@@ -1,0 +1,41 @@
+diff --git a/src/api/ratelimit.js b/src/api/ratelimit.js
+new file mode 100644
+--- /dev/null
++++ b/src/api/ratelimit.js
+@@ -0,0 +1,12 @@
++const WINDOW_MS = 60_000;
++const MAX = 100;
++const hits = new Map();
++function rateLimit(req, res, next) {
++  const key = req.ip;
++  const now = Date.now();
++  const arr = (hits.get(key) || []).filter((t) => now - t < WINDOW_MS);
++  arr.push(now);
++  hits.set(key, arr);
++  if (arr.length > MAX) return res.status(429).json({ error: "too many requests" });
++  next();
++}
++module.exports = { rateLimit };
+diff --git a/src/api/server.js b/src/api/server.js
+--- a/src/api/server.js
++++ b/src/api/server.js
+@@ -1,5 +1,6 @@
+ const express = require("express");
++const { rateLimit } = require("./ratelimit");
+ const app = express();
++app.use(rateLimit);
+ app.listen(3000);
+diff --git a/test/api/ratelimit.test.js b/test/api/ratelimit.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/api/ratelimit.test.js
+@@ -0,0 +1,9 @@
++const test = require("node:test");
++test("requests over 100 per minute are rejected with 429", async () => {
++  const res = await simulate(101);
++  assert.equal(res.status, 429);
++});
++test("the first 100 requests per minute pass", async () => {
++  const res = await simulate(100);
++  assert.equal(res.status, 200);
++});

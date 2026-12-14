@@ -1,0 +1,8 @@
+{
+  "name": "provenance-gate",
+  "version": "0.1.0",
+  "description": "AI agents write the code. Provenance decides if it ships.",
+  "bin": { "provenance": "bin/provenance.js" },
+  "scripts": { "test": "node --test test/" },
+  "license": "MIT"
+}
