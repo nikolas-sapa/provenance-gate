@@ -85,11 +85,54 @@ function renderVerdict(v) {
   return lines.join('\n');
 }
 
+async function declareIntent(args) {
+  const { extractIntent } = require('../src/extract');
+  const positional = [];
+  for (let i = 1; i < args.length; i++) {
+    if (args[i].startsWith('--')) {
+      i++;
+      continue;
+    }
+    positional.push(args[i]);
+  }
+  const description = positional.join(' ').trim();
+  if (!description) {
+    console.error('usage: provenance declare "<what this change is supposed to do>"');
+    process.exit(2);
+  }
+  const out = argValue(args, '--out') || '.provenance/intent.json';
+  console.error('extracting intent through Nexus Auto…');
+  const result = await extractIntent(description);
+  if (result.problems.length) {
+    console.error('extraction produced an invalid spec:');
+    for (const p of result.problems) console.error(`  - ${p}`);
+    process.exit(1);
+  }
+  result.spec.provenance = { extraction: result.extraction, declaredAt: new Date().toISOString() };
+  const dir = path.dirname(out);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(out, JSON.stringify(result.spec, null, 2) + '\n');
+  console.error(
+    `routed to ${result.extraction.routedModel} in ${result.extraction.latencyMs}ms` +
+      (result.extraction.cost != null ? `, cost $${result.extraction.cost.toFixed(5)}` : '')
+  );
+  console.error(`intent written to ${out}`);
+  console.log(JSON.stringify(result.spec, null, 2));
+}
+
 function main() {
   const args = process.argv.slice(2);
   const cmd = args[0];
+  if (cmd === 'declare') {
+    declareIntent(args).catch((e) => {
+      console.error(String(e.message || e));
+      process.exit(1);
+    });
+    return;
+  }
   if (cmd !== 'check') {
-    console.error('usage: provenance check --intent intent.json --diff change.diff [--files-dir DIR] [--json]');
+    console.error('usage: provenance declare "<description of intended change>" [--out PATH]');
+    console.error('       provenance check --intent intent.json --diff change.diff [--files-dir DIR] [--json]');
     console.error('       provenance check --git [--json]');
     process.exit(2);
   }
