@@ -41,6 +41,7 @@ Output ONLY valid JSON matching this exact shape, no prose, no markdown fences:
 Rules:
 - scope.files must be conservative: exactly the areas the description mentions.
 - every behavior claim must be testable and specific; vague claims are forbidden.
+- phrase claims with the concrete tokens a test would assert: numbers, status codes, method names — e.g. 'the 101st request within 60 seconds receives 429', not 'excess traffic is throttled'.
 - testsRequired entries must be plausible paths under test/ or tests/ or __tests__/.
 - if the description does not mention tests, still require at least one.
 - maxFiles defaults to the number of areas mentioned plus one.`;

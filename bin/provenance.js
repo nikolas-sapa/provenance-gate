@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
-const { evaluate, parseDiffFiles } = require('../src/engine');
+const { evaluate, parseDiffFiles, runDeclaredTests } = require('../src/engine');
 
 const C = {
   red: (s) => `\x1b[31m${s}\x1b[0m`,
@@ -162,8 +162,34 @@ function main() {
   }
 
   const intent = JSON.parse(fs.readFileSync(intentPath, 'utf8'));
-  const change = { diffText, fileContents: extractFileContents(diffText, filesDir) };
+  const fileContents = extractFileContents(diffText, filesDir);
+  // run declared tests when files are on disk — execution is the strongest evidence
+  let testResults = {};
+  if (filesDir) {
+    const testFiles = (intent.testsRequired || []).filter((t) => fs.existsSync(path.join(filesDir, t)));
+    if (testFiles.length) {
+      if (!args.includes('--json')) console.error('executing declared tests…');
+      testResults = runDeclaredTests(testFiles, filesDir);
+    }
+  }
+  const change = { diffText, fileContents, testResults };
   const verdict = evaluate(intent, change);
+
+  // Audit trail: every verdict is appended with its evidence and the intent's
+  // own extraction provenance, so approvals have a lifetime and a lineage.
+  try {
+    const auditDir = path.join(process.cwd(), '.provenance');
+    fs.mkdirSync(auditDir, { recursive: true });
+    const record = {
+      at: new Date().toISOString(),
+      verdict: verdict.overall,
+      intent: { change: intent.change, provenance: intent.provenance || null },
+      filesChanged: verdict.scope.filesChanged,
+      outOfScope: verdict.scope.outOfScope,
+      findings: [...verdict.scope.findings, ...verdict.tests.findings],
+    };
+    fs.appendFileSync(path.join(auditDir, 'audit.jsonl'), JSON.stringify(record) + '\n');
+  } catch {}
 
   if (args.includes('--json')) {
     console.log(JSON.stringify(verdict, null, 2));
